@@ -58,8 +58,8 @@ public sealed class BloomPass(GpuDevice device) : IDisposable
     public GpuTexture Run(GpuTexture hdr, PostSettings settings)
     {
         int width = Math.Max(1, hdr.Width / 4), height = Math.Max(1, hdr.Height / 4);
-        GpuTexture result = new(device, "bloom", GpuFormat.Rgba16F, width, height);
-        using GpuTexture bright = new(device, "bloom bright", GpuFormat.Rgba16F, width, height);
+        GpuTexture result = GpuTexture.Target(device, "bloom", GpuFormat.Rgba16F, width, height);
+        using GpuTexture bright = GpuTexture.Target(device, "bloom bright", GpuFormat.Rgba16F, width, height);
         using GpuFramebuffer brightTarget = new(device, "bloom bright", [bright]);
         using GpuFramebuffer resultTarget = new(device, "bloom", [result]);
         using (GpuBuffer parameters = new(device, "bloom bright parameters", 16))
@@ -68,7 +68,7 @@ public sealed class BloomPass(GpuDevice device) : IDisposable
             _bright.Run(brightTarget, [hdr], parameters);
         }
 
-        using GpuTexture across = new(device, "bloom across", GpuFormat.Rgba16F, width, height);
+        using GpuTexture across = GpuTexture.Target(device, "bloom across", GpuFormat.Rgba16F, width, height);
         using GpuFramebuffer acrossTarget = new(device, "bloom across", [across]);
         Blur(bright, acrossTarget, 1f, 0f);
         Blur(across, resultTarget, 0f, 1f);

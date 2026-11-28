@@ -70,7 +70,7 @@ public sealed class SubsurfacePass : IDisposable
     public void Run(GpuTexture lit, GpuTexture viewDepth, GpuTexture skinDepth, Camera camera, Settings settings, GpuFramebuffer target)
     {
         float focalPixels = lit.Height * 0.5f / MathF.Tan(camera.FovRadians * 0.5f);
-        using GpuTexture scratch = new(_device, "subsurface scratch", lit.Format, lit.Width, lit.Height);
+        using GpuTexture scratch = GpuTexture.Target(_device, "subsurface scratch", lit.Format, lit.Width, lit.Height);
         using (GpuFramebuffer horizontal = new(_device, "subsurface scratch", [scratch]))
             Pass(lit, viewDepth, skinDepth, lit, camera, settings, focalPixels, 1f, 0f, 0f, horizontal);
         Pass(scratch, viewDepth, skinDepth, lit, camera, settings, focalPixels, 0f, 1f, 1f, target);

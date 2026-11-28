@@ -68,7 +68,7 @@ public sealed class ShadowPrepass : IDisposable
     {
         _device = device;
         _pass = new GpuScreenPass(device, "shadow prepass", Source);
-        _mask = new GpuTexture(device, "shadow prepass mask", GpuFormat.Rgba8, width, height);
+        _mask = GpuTexture.Target(device, "shadow prepass mask", GpuFormat.Rgba8, width, height);
         _target = new GpuFramebuffer(device, "shadow prepass mask", [_mask]);
         _sampler = new GpuSampler(device, "shadow prepass mask", SamplerState.LinearClamp);
         Texture = new FrameTexture(_mask.Handle, _sampler.Handle);
