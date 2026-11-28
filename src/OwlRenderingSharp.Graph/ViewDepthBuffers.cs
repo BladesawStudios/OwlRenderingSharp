@@ -37,7 +37,7 @@ public sealed class ViewDepthBuffers : IDisposable
     {
         _device = device;
         _pass = new GpuScreenPass(device, "view depth", Source);
-        _linear = new GpuTexture(device, "normalized linear depth", GpuFormat.R32F, width, height);
+        _linear = GpuTexture.Target(device, "normalized linear depth", GpuFormat.R32F, width, height);
         _target = new GpuFramebuffer(device, "normalized linear depth", [_linear]);
         _sampler = new GpuSampler(device, "view depth", SamplerState.LinearClamp);
     }

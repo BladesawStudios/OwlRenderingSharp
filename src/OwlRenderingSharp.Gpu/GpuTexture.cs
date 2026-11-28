@@ -14,6 +14,9 @@ public sealed unsafe class GpuTexture : IDisposable
     private uint _handle;
 
     public GpuTexture(GpuDevice device, string name, GpuFormat format, int width, int height, int mipCount = 1)
+        : this(device, name, format, width, height, mipCount, 0) { }
+
+    private GpuTexture(GpuDevice device, string name, GpuFormat format, int width, int height, int mipCount, uint kept)
     {
         if (width <= 0 || height <= 0 || mipCount <= 0) throw new GpuException($"A texture of {width}x{height} with {mipCount} mips cannot be created", resource: name);
         _device = device;
@@ -22,10 +25,18 @@ public sealed unsafe class GpuTexture : IDisposable
         Width = width;
         Height = height;
         MipCount = mipCount;
+        _handle = kept;
+        if (_handle != 0) return;
         _handle = device.Gl.CreateTexture(TextureTarget.Texture2D);
         device.Gl.TextureStorage2D(_handle, (uint)mipCount, GpuFormats.Internal(format), (uint)width, (uint)height);
         device.Check("GpuTexture.Create", name);
     }
+
+    // A texture of one level to draw into, whose storage comes from the device's target store and goes back to it, so it starts with undefined contents.
+    public static GpuTexture Target(GpuDevice device, string name, GpuFormat format, int width, int height) =>
+        new(device, name, format, width, height, 1, device.Targets.Take(format, width, height)) { Kept = true };
+
+    private bool Kept { get; init; }
 
     public string Name { get; }
 
@@ -99,7 +110,8 @@ public sealed unsafe class GpuTexture : IDisposable
     public void Dispose()
     {
         if (_handle == 0) return;
-        _device.Gl.DeleteTexture(_handle);
+        if (Kept) _device.Targets.Keep(Format, Width, Height, _handle);
+        else _device.Gl.DeleteTexture(_handle);
         _handle = 0;
     }
 

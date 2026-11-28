@@ -47,7 +47,7 @@ public sealed class ScreenEffects(GpuDevice device)
             GpuTexture[] scratch = [];
             try
             {
-                scratch = steps.Count > 1 ? [new GpuTexture(device, "effects a", lit.Format, lit.Width, lit.Height), new GpuTexture(device, "effects b", lit.Format, lit.Width, lit.Height)] : [];
+                scratch = steps.Count > 1 ? [GpuTexture.Target(device, "effects a", lit.Format, lit.Width, lit.Height), GpuTexture.Target(device, "effects b", lit.Format, lit.Width, lit.Height)] : [];
                 for (int i = 0; i < steps.Count; i++)
                 {
                     GpuTexture destination = i == steps.Count - 1 ? target : scratch[i % 2];

@@ -16,6 +16,10 @@ public sealed class GpuDevice(GL gl)
 
     public GL Gl { get; } = gl;
 
+    private GpuTargetStore? _targets;
+
+    public GpuTargetStore Targets => _targets ??= new GpuTargetStore(Gl);
+
     /// <summary>A folder where linked programs are kept as the driver's own binaries, so a program built before is loaded instead of compiled. Null keeps none.</summary>
     /// <remarks>A binary only fits the driver and card that made it, so the file names carry them and a binary the driver refuses is compiled again.</remarks>
     public string? ProgramCacheFolder { get; set; }

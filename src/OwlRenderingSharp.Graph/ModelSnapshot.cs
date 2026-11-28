@@ -7,7 +7,8 @@ namespace OwlRenderingSharp.Graph;
 /// <remarks>
 /// <see cref="Render"/> draws into an 8-bit RGBA colour texture and returns bytes with the light clipped at one; <see cref="RenderHdr"/> draws into 16-bit float and returns the linear
 /// colour as floats, for a tone mapper. Both have a 32-bit depth texture, are cleared to the given colour first, and release the target before the call returns. The pixels come back with
-/// the top row first. The model is placed at the origin unless the <see cref="SnapshotScene"/> says otherwise.
+/// the top row first. The model is placed at the origin unless the <see cref="SnapshotScene"/> says otherwise. The storage of the targets stays in the device's
+/// <see cref="GpuDevice.Targets"/> for the next picture of the same size.
 /// </remarks>
 public static class ModelSnapshot
 {
@@ -20,10 +21,11 @@ public static class ModelSnapshot
     /// <summary>Draws at <paramref name="supersample"/> times the size, tone maps and averages down to the requested size, then smooths the edges with <see cref="FxaaPass"/> unless <paramref name="fxaa"/> is off.</summary>
     public static byte[] RenderSmooth(GpuDevice device, ModelDrawer drawer, ModelResources model, Camera camera, int width, int height, Vector4 background, SnapshotScene? scene = null, PostSettings? post = null, int supersample = 2, bool fxaa = true, GamePostChain? chain = null, bool transparent = false)
     {
-        using GpuTexture hdr = new(device, "snapshot hdr", GpuFormat.Rgba16F, width * supersample, height * supersample);
-        using GpuTexture? coverage = transparent ? new GpuTexture(device, "snapshot coverage", GpuFormat.Rgba8, hdr.Width, hdr.Height) : null;
+        device.Targets.NextPicture();
+        using GpuTexture hdr = GpuTexture.Target(device, "snapshot hdr", GpuFormat.Rgba16F, width * supersample, height * supersample);
+        using GpuTexture? coverage = transparent ? GpuTexture.Target(device, "snapshot coverage", GpuFormat.Rgba8, hdr.Width, hdr.Height) : null;
         DrawInto(device, drawer, model, camera, hdr, background, scene, chain, coverage);
-        using GpuTexture resolved = new(device, "snapshot resolved", GpuFormat.Rgba8, width, height);
+        using GpuTexture resolved = GpuTexture.Target(device, "snapshot resolved", GpuFormat.Rgba8, width, height);
         using GpuFramebuffer resolvedTarget = new(device, "snapshot resolved", [resolved]);
         if (chain is null)
         {
@@ -37,7 +39,7 @@ public static class ModelSnapshot
             downsample.Run(display, supersample, resolvedTarget);
         }
         GpuTexture finished = resolved;
-        using GpuTexture smoothed = new(device, "snapshot smoothed", GpuFormat.Rgba8, width, height);
+        using GpuTexture smoothed = GpuTexture.Target(device, "snapshot smoothed", GpuFormat.Rgba8, width, height);
         if (fxaa)
         {
             using GpuFramebuffer smoothedTarget = new(device, "snapshot smoothed", [smoothed]);
@@ -46,7 +48,7 @@ public static class ModelSnapshot
         }
 
         if (coverage is null) return TopRowFirst(finished.Download<byte>(), width, height);
-        using GpuTexture withAlpha = new(device, "snapshot alpha", GpuFormat.Rgba8, width, height);
+        using GpuTexture withAlpha = GpuTexture.Target(device, "snapshot alpha", GpuFormat.Rgba8, width, height);
         using GpuFramebuffer alphaTarget = new(device, "snapshot alpha", [withAlpha]);
         using (CoverageAlphaPass alpha = new(device)) alpha.Apply(finished, coverage, supersample, alphaTarget);
         return TopRowFirst(withAlpha.Download<byte>(), width, height);
@@ -55,7 +57,8 @@ public static class ModelSnapshot
     private static T[] Draw<T>(GpuDevice device, ModelDrawer drawer, ModelResources model, Camera camera, int width, int height, Vector4 background, SnapshotScene? scene, GpuFormat format, Func<GpuTexture, T[]> read)
         where T : unmanaged
     {
-        using GpuTexture color = new(device, "snapshot color", format, width, height);
+        device.Targets.NextPicture();
+        using GpuTexture color = GpuTexture.Target(device, "snapshot color", format, width, height);
         DrawInto(device, drawer, model, camera, color, background, scene);
         return TopRowFirst(read(color), width, height);
     }
@@ -66,7 +69,7 @@ public static class ModelSnapshot
         int width = color.Width, height = color.Height;
         Matrix4x4 world = scene.Placement ?? Matrix4x4.Identity;
         GpuCommands commands = new(device);
-        using GpuTexture viewDepth = new(device, "snapshot view depth", GpuFormat.Depth32F, width, height);
+        using GpuTexture viewDepth = GpuTexture.Target(device, "snapshot view depth", GpuFormat.Depth32F, width, height);
         RenderViewDepth(device, drawer, model, camera, color, viewDepth, world, commands);
         using ViewDepthBuffers views = new(device, width, height);
         views.Resolve(viewDepth, camera);
@@ -83,10 +86,10 @@ public static class ModelSnapshot
         using ShadowPrepass? prepass = scene.Shadows is not null ? CastShadows(device, drawer, model, camera, viewDepth, scene, world, open) : open is not null ? OcclusionOnly(device, camera, viewDepth, open, scene.OcclusionStrength) : null;
         if (prepass is not null) textures[ShadowPrepass.SamplerName] = prepass.Texture;
         scene = scene with { Textures = textures };
-        using GpuTexture depth = new(device, "snapshot depth", GpuFormat.Depth32F, width, height);
+        using GpuTexture depth = GpuTexture.Target(device, "snapshot depth", GpuFormat.Depth32F, width, height);
         ModelResources? skin = scene.Subsurface is null ? null : Skin(model, scene.SkinMaterials);
         bool effects = ScreenEffects.Needed(scene, chain is not null, skin is not null);
-        using GpuTexture? lit = effects ? new GpuTexture(device, "snapshot lit", color.Format, width, height) : null;
+        using GpuTexture? lit = effects ? GpuTexture.Target(device, "snapshot lit", color.Format, width, height) : null;
         using GpuFramebuffer target = new(device, "snapshot", [lit ?? color], depth);
         commands.UseZeroToOneDepth();
         commands.Target(target, width, height);
@@ -94,7 +97,7 @@ public static class ModelSnapshot
         drawer.Draw(model, scene.Frame(camera, width, height), world);
         device.Check("ModelSnapshot.Render", model.Name);
         if (!effects) return;
-        using GpuTexture? skinDepth = skin is null ? null : new GpuTexture(device, "snapshot skin depth", GpuFormat.Depth32F, width, height);
+        using GpuTexture? skinDepth = skin is null ? null : GpuTexture.Target(device, "snapshot skin depth", GpuFormat.Depth32F, width, height);
         if (skin is not null) RenderViewDepth(device, drawer, skin, camera, color, skinDepth!, world, commands);
         new ScreenEffects(device).Run(lit!, viewDepth, skinDepth, camera, scene, chain is not null, color);
     }
