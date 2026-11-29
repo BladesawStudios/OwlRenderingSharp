@@ -13,9 +13,9 @@
 
   <ItemGroup>
     <ProjectReference Include="..\OwlRenderingSharp.Core\OwlRenderingSharp.Core.csproj" />
-    <ProjectReference Include="..\..\vendor\BfShaderSharp\src\BfShaderSharp\BfShaderSharp.csproj" />
-    <ProjectReference Include="..\..\vendor\BfShaderSharp\lib\vendor\BfresSharp\lib\vendor\TexSharp\src\TexSharp\TexSharp.csproj" />
-    <ProjectReference Include="..\..\vendor\BfShaderSharp\lib\vendor\ZsDicSharp\src\ZsDicSharp\ZsDicSharp.csproj" />
+    <ProjectReference Include="$(OwlLibRoot)\BfShaderSharp\src\BfShaderSharp\BfShaderSharp.csproj" />
+    <ProjectReference Include="$(OwlNestedLibRoot)\TexSharp\src\TexSharp\TexSharp.csproj" />
+    <ProjectReference Include="$(OwlShaderLibRoot)\ZsDicSharp\src\ZsDicSharp\ZsDicSharp.csproj" />
   </ItemGroup>
 
 </Project>

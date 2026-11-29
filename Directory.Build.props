@@ -1,5 +1,17 @@
 <Project>
 
+  <!-- Inside Albero, its Albero.props points the dependencies at one shared copy of each. -->
+  <PropertyGroup>
+    <AlberoProps>$([MSBuild]::GetPathOfFileAbove('Albero.props', '$(MSBuildThisFileDirectory)'))</AlberoProps>
+  </PropertyGroup>
+  <Import Project="$(AlberoProps)" Condition="'$(AlberoProps)' != ''" />
+
+  <PropertyGroup>
+    <OwlLibRoot Condition="'$(OwlLibRoot)' == ''">$(MSBuildThisFileDirectory)vendor</OwlLibRoot>
+    <OwlShaderLibRoot Condition="'$(OwlShaderLibRoot)' == ''">$(OwlLibRoot)\BfShaderSharp\lib\vendor</OwlShaderLibRoot>
+    <OwlNestedLibRoot Condition="'$(OwlNestedLibRoot)' == ''">$(OwlShaderLibRoot)\BfresSharp\lib\vendor</OwlNestedLibRoot>
+  </PropertyGroup>
+
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <LangVersion>latest</LangVersion>
