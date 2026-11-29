@@ -1,19 +1,20 @@
 using System.Diagnostics;
 
-namespace OwlRenderingSharp.Server;
+namespace OwlRenderingSharp.Games.Oot.Viewing;
 
-/// <summary>Runs owl-pack, the process that prepares models, started once and kept for the life of the server, so every model after the first is prepared by code that is already compiled.</summary>
-sealed class Preparer : IDisposable
+/// <summary>Runs owl-pack, the process that prepares models, started once and kept for the life of its owner, so every model after the first is prepared by code that is already compiled.</summary>
+public sealed class ModelPreparer(string executable) : IDisposable
 {
     private Process? _process;
 
-    public static string Executable => Path.Combine(AppContext.BaseDirectory, "owl-pack", OperatingSystem.IsWindows() ? "owl-pack.exe" : "owl-pack");
+    /// <summary>owl-pack as a build leaves it, in a folder of that name under <paramref name="folder"/>.</summary>
+    public static string ExecutableUnder(string folder) => Path.Combine(folder, "owl-pack", OperatingSystem.IsWindows() ? "owl-pack.exe" : "owl-pack");
 
     private Process Server()
     {
         if (_process is { HasExited: false } running) return running;
-        if (!File.Exists(Executable)) throw new FileNotFoundException($"The model preparer is not beside the server ({Executable}).");
-        _process = Process.Start(new ProcessStartInfo(Executable)
+        if (!File.Exists(executable)) throw new FileNotFoundException($"The model preparer is missing ({executable}).");
+        _process = Process.Start(new ProcessStartInfo(executable)
         {
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
@@ -29,10 +30,12 @@ sealed class Preparer : IDisposable
         return _process;
     }
 
-    /// <summary>Prepares one model and returns its pack, shader archive and name.</summary>
-    public (string Pack, string Shaders, string Name) Prepare(string romfs, string cache, string modelFile, string romfsPaths, string editedFile, Action<string> stage)
+    /// <summary>Prepares one model and returns its pack, shader archive and name. Cancelling ends the process, and the next preparation starts another.</summary>
+    public (string Pack, string Shaders, string Name) Prepare(string romfs, string cache, string modelFile, string romfsPaths, string editedFile, Action<string> stage, CancellationToken cancel = default)
     {
+        cancel.ThrowIfCancellationRequested();
         Process process = Server();
+        using CancellationTokenRegistration stop = cancel.Register(() => Kill(process));
         try
         {
             process.StandardInput.Write(string.Join('\t', "prepare", romfs, cache, modelFile, editedFile, romfsPaths) + "\n");
@@ -56,8 +59,15 @@ sealed class Preparer : IDisposable
         catch (IOException)
         {
             Dispose();
+            cancel.ThrowIfCancellationRequested();
             throw;
         }
+    }
+
+    private static void Kill(Process process)
+    {
+        try { process.Kill(true); }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
     }
 
     public void Dispose()

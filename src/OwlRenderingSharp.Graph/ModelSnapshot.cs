@@ -1,4 +1,5 @@
 using System.Numerics;
+using Silk.NET.OpenGL;
 using OwlRenderingSharp.Gpu;
 
 namespace OwlRenderingSharp.Graph;
@@ -7,7 +8,7 @@ namespace OwlRenderingSharp.Graph;
 /// <remarks>
 /// <see cref="Render"/> draws into an 8-bit RGBA colour texture and returns bytes with the light clipped at one; <see cref="RenderHdr"/> draws into 16-bit float and returns the linear
 /// colour as floats, for a tone mapper. Both have a 32-bit depth texture, are cleared to the given colour first, and release the target before the call returns. The pixels come back with
-/// the top row first. The model is placed at the origin unless the <see cref="SnapshotScene"/> says otherwise. The storage of the targets stays in the device's
+/// the top row first (<see cref="RenderSmoothInto"/> writes a texture instead). The model is placed at the origin unless the <see cref="SnapshotScene"/> says otherwise. The storage of the targets stays in the device's
 /// <see cref="GpuDevice.Targets"/> for the next picture of the same size.
 /// </remarks>
 public static class ModelSnapshot
@@ -20,6 +21,18 @@ public static class ModelSnapshot
 
     /// <summary>Draws at <paramref name="supersample"/> times the size, tone maps and averages down to the requested size, then smooths the edges with <see cref="FxaaPass"/> unless <paramref name="fxaa"/> is off.</summary>
     public static byte[] RenderSmooth(GpuDevice device, ModelDrawer drawer, ModelResources model, Camera camera, int width, int height, Vector4 background, SnapshotScene? scene = null, PostSettings? post = null, int supersample = 2, bool fxaa = true, GamePostChain? chain = null, bool transparent = false)
+    {
+        byte[] pixels = [];
+        Smooth(device, drawer, model, camera, width, height, background, scene, post, supersample, fxaa, chain, transparent, finished => pixels = TopRowFirst(finished.Download<byte>(), width, height));
+        return pixels;
+    }
+
+    /// <summary>As <see cref="RenderSmooth"/>, but copied into an RGBA8 texture of the requested size, top row first, with nothing read back.</summary>
+    public static void RenderSmoothInto(GpuDevice device, ModelDrawer drawer, ModelResources model, Camera camera, uint destination, int width, int height, Vector4 background, SnapshotScene? scene = null, PostSettings? post = null, int supersample = 2, bool fxaa = true, GamePostChain? chain = null, bool transparent = false) =>
+        Smooth(device, drawer, model, camera, width, height, background, scene, post, supersample, fxaa, chain, transparent, finished => CopyTopRowFirst(device, finished, destination));
+
+    // Hands the finished picture, bottom row first, to the caller while its targets are still held.
+    private static void Smooth(GpuDevice device, ModelDrawer drawer, ModelResources model, Camera camera, int width, int height, Vector4 background, SnapshotScene? scene, PostSettings? post, int supersample, bool fxaa, GamePostChain? chain, bool transparent, Action<GpuTexture> use)
     {
         device.Targets.NextPicture();
         using GpuTexture hdr = GpuTexture.Target(device, "snapshot hdr", GpuFormat.Rgba16F, width * supersample, height * supersample);
@@ -47,11 +60,16 @@ public static class ModelSnapshot
             finished = smoothed;
         }
 
-        if (coverage is null) return TopRowFirst(finished.Download<byte>(), width, height);
+        if (coverage is null)
+        {
+            use(finished);
+            return;
+        }
+
         using GpuTexture withAlpha = GpuTexture.Target(device, "snapshot alpha", GpuFormat.Rgba8, width, height);
         using GpuFramebuffer alphaTarget = new(device, "snapshot alpha", [withAlpha]);
         using (CoverageAlphaPass alpha = new(device)) alpha.Apply(finished, coverage, supersample, alphaTarget);
-        return TopRowFirst(withAlpha.Download<byte>(), width, height);
+        use(withAlpha);
     }
 
     private static T[] Draw<T>(GpuDevice device, ModelDrawer drawer, ModelResources model, Camera camera, int width, int height, Vector4 background, SnapshotScene? scene, GpuFormat format, Func<GpuTexture, T[]> read)
@@ -135,6 +153,18 @@ public static class ModelSnapshot
         ShadowPrepass prepass = new(device, viewDepth.Width, viewDepth.Height);
         prepass.Resolve(viewDepth, camera, occlusion, strength);
         return prepass;
+    }
+
+    private static void CopyTopRowFirst(GpuDevice device, GpuTexture source, uint destination)
+    {
+        using GpuFramebuffer read = new(device, "snapshot copy", [source]);
+        GL gl = device.Gl;
+        uint draw = gl.CreateFramebuffer();
+        gl.NamedFramebufferTexture(draw, FramebufferAttachment.ColorAttachment0, destination, 0);
+        gl.Disable(EnableCap.ScissorTest);
+        gl.BlitNamedFramebuffer(read.Handle, draw, 0, 0, source.Width, source.Height, 0, source.Height, source.Width, 0, ClearBufferMask.ColorBufferBit, BlitFramebufferFilter.Nearest);
+        gl.DeleteFramebuffer(draw);
+        device.Check("ModelSnapshot.Copy");
     }
 
     private static T[] TopRowFirst<T>(T[] pixels, int width, int height)

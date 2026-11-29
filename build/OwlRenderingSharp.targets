@@ -1,0 +1,54 @@
+<Project>
+
+  <!--
+    Import this from a host project that references the renderer:
+
+      <Import Project="path\to\OwlRenderingSharp\build\OwlRenderingSharp.targets" />
+
+    The renderer needs one helper that it deliberately does NOT reference:
+
+      owl-pack\  OwlRenderingSharp.Packing - the model preparer, run as a child process by
+                  OwlRenderingSharp.Games.Oot.Viewing.ModelPreparer, so the libraries it reads
+                  the game with never meet the host's.
+
+    It lands beside the host's executable on build, and beside the published executable on publish.
+    It is built in the host's configuration unless OwlPreparationConfiguration names another;
+    preparing shaders is several times slower unoptimised.
+  -->
+
+  <PropertyGroup>
+    <OwlPreparationProject>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\src\OwlRenderingSharp.Packing\OwlRenderingSharp.Packing.csproj'))</OwlPreparationProject>
+  </PropertyGroup>
+
+  <!--
+    Built into the helper's own bin/ and then copied: an OutputPath override would flow on to every project it references. It is not in the host's
+    restore graph, so it is restored first, under an extra global property so the build evaluates the project again after the restore.
+  -->
+  <Target Name="OwlBuildHelpers" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup>
+      <OwlPreparationConfiguration Condition="'$(OwlPreparationConfiguration)' == ''">$(Configuration)</OwlPreparationConfiguration>
+    </PropertyGroup>
+
+    <MSBuild Projects="$(OwlPreparationProject)" Targets="Restore"
+             Properties="Configuration=$(OwlPreparationConfiguration);_OwlRestoreEvaluation=true"
+             RemoveProperties="RuntimeIdentifier;SelfContained;PublishSingleFile;PublishDir;OutDir;OutputPath;_IsPublishing" />
+    <MSBuild Projects="$(OwlPreparationProject)" Targets="Build"
+             Properties="Configuration=$(OwlPreparationConfiguration)"
+             RemoveProperties="RuntimeIdentifier;SelfContained;PublishSingleFile;PublishDir;OutDir;OutputPath;_IsPublishing">
+      <Output TaskParameter="TargetOutputs" ItemName="_OwlPreparationOutput" />
+    </MSBuild>
+
+    <PropertyGroup>
+      <_OwlPreparationDir>@(_OwlPreparationOutput->'%(RootDir)%(Directory)')</_OwlPreparationDir>
+    </PropertyGroup>
+    <ItemGroup>
+      <_OwlPreparationFiles Include="$(_OwlPreparationDir)**\*" Exclude="$(_OwlPreparationDir)**\*.pdb;$(_OwlPreparationDir)**\runtimes\osx*\**;$(_OwlPreparationDir)**\runtimes\linux*\**;$(_OwlPreparationDir)**\runtimes\win-x86\**;$(_OwlPreparationDir)**\runtimes\win-arm64\**" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_OwlPreparationFiles)" DestinationFiles="@(_OwlPreparationFiles->'$(TargetDir)owl-pack\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+
+  <Target Name="OwlPublishHelpers" AfterTargets="Publish" DependsOnTargets="OwlBuildHelpers">
+    <Copy SourceFiles="@(_OwlPreparationFiles)" DestinationFiles="@(_OwlPreparationFiles->'$(PublishDir)owl-pack\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>
