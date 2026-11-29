@@ -6,14 +6,14 @@ using OwlRenderingSharp.Games.Oot;
 using OwlRenderingSharp.Gpu;
 using OwlRenderingSharp.Graph;
 
-namespace OwlRenderingSharp.Server;
+namespace OwlRenderingSharp.Games.Oot.Viewing;
 
-/// <summary>The lighting controls of the pictures.</summary>
-sealed record Look(float SunStrength, float KeyLight, float SunAzimuth, float SunElevation, float Reflections, float Exposure, float Wetness, float FogDensity, float Occlusion, float Subsurface);
-
-/// <summary>Everything Owl holds for one opened model: its content, resources, light probes and drawer.</summary>
-/// <remarks>Drawing is the Owl snapshot path: a neutral environment, a sky and sphere-harmonic probe, two key lights placed relative to the camera, ambient occlusion, subsurface, fog and depth of field, then the game's tone map and FXAA.</remarks>
-sealed class Scene : IDisposable
+/// <summary>One prepared model on its own: its content, resources, light probes and drawer.</summary>
+/// <remarks>
+/// Drawing is the Owl snapshot path: a neutral environment, a sky and sphere-harmonic probe, two key lights placed relative to the camera, ambient occlusion, subsurface, fog and depth of field, then the game's tone map and FXAA.
+/// It is used only from the device's thread.
+/// </remarks>
+public sealed class ModelScene : IDisposable
 {
     private readonly ContentSet _content;
     private readonly RenderServices _services;
@@ -27,7 +27,7 @@ sealed class Scene : IDisposable
     private OotEnvironment _environment = OotEnvironment.Neutral;
     private float _keyPower, _wetness, _reflections = -1f;
 
-    public Scene(GpuDevice device, CollectingDiagnostics diagnostics, string pack, string shaders, string name, Look look)
+    public ModelScene(GpuDevice device, CollectingDiagnostics diagnostics, string pack, string shaders, string name, Look look)
     {
         _device = device;
         _content = new ContentSet(diagnostics);
@@ -91,8 +91,24 @@ sealed class Scene : IDisposable
         };
     }
 
+    /// <summary>Builds the model's programs and draws each material once, small, so the first real picture waits for no shader.</summary>
+    public void Warm(Action<string> status, CancellationToken cancel = default)
+    {
+        Camera camera = new() { Eye = new Vector3(0f, 0f, 3f), Target = Vector3.Zero, Up = Vector3.UnitY, FovRadians = float.DegreesToRadians(30f), NearPlane = 0.1f, FarPlane = 10f };
+        status("Building the game's shaders");
+        Prefetch();
+        for (int i = 0; i < _warmMaterials.Length; i++)
+        {
+            cancel.ThrowIfCancellationRequested();
+            status($"Compiling the game's shaders for your GPU ({i} of {_warmMaterials.Length})");
+            int material = _warmMaterials[i];
+            ModelResources part = new(_model.Name, _model.Skeleton, [.. _model.Shapes.Where(s => s.MaterialIndex == material)], _model.Materials);
+            Render(camera, 32, 32, 1, part);
+        }
+    }
+
     /// <summary>Starts building every program the model's materials will ask for (in every pass and for each skin weight count of their shapes), so a driver that compiles in the background builds them all at once and the drawing that follows waits for the slowest, not for each in turn.</summary>
-    public void Prefetch()
+    private void Prefetch()
     {
         ModelRecord record = _content.FindModel(_model.Name) ?? throw new InvalidDataException($"The prepared pack has no model {_model.Name}.");
         PassProgramSelector selector = new(_content, PassOptions.Standalone);
@@ -107,22 +123,7 @@ sealed class Scene : IDisposable
         }
     }
 
-    private int _warmStep;
     private readonly int[] _warmMaterials;
-
-    public bool Warming => _warmStep < _warmMaterials.Length;
-
-    public int WarmDone => _warmStep;
-
-    public int WarmTotal => _warmMaterials.Length;
-
-    /// <summary>Draws one material's shapes into a tiny picture so the GPU compiles the programs for it, and the screen effects the first time.</summary>
-    public void WarmStep(Camera camera)
-    {
-        int material = _warmMaterials[_warmStep++];
-        ModelResources part = new(_model.Name, _model.Skeleton, [.. _model.Shapes.Where(s => s.MaterialIndex == material)], _model.Materials);
-        Render(camera, 32, 32, 1, part);
-    }
 
     private readonly Dictionary<int, (ModelResources Part, Camera Camera)?> _spheres = [];
     private readonly List<GpuGeometry> _sphereGeometry = [];
@@ -154,12 +155,12 @@ sealed class Scene : IDisposable
     {
         if (sphereShape || meshCamera is null)
         {
-            if (Sphere(material) is { } sphere) return Render(sphere.Camera, size, size, 2, sphere.Part);
+            if (Sphere(material) is { } sphere) return Render(sphere.Camera, size, size, 1, sphere.Part);
             throw new InvalidOperationException("The model has no shape to put the material on.");
         }
 
         ModelResources part = new(_model.Name, _model.Skeleton, [.. _model.Shapes.Where(s => s.MaterialIndex == material && (shapes is null || shapes.Contains(s.Name)))], _model.Materials);
-        return Render(meshCamera, size, size, 2, part);
+        return Render(meshCamera, size, size, 1, part);
     }
 
     // The sphere is built once for a material, from the geometry layout of the first shape that uses it, and drawn through the same material resources, so the programs are the ones already compiled.
@@ -193,7 +194,32 @@ sealed class Scene : IDisposable
         return _spheres[material] = (new ModelResources("preview sphere", skeleton, [shape], _model.Materials), camera);
     }
 
+    /// <summary>The picture as straight-alpha RGBA bytes, top row first.</summary>
     public byte[] Render(Camera camera, int width, int height, int supersample, ModelResources? only = null)
+    {
+        PlaceKeyLights(camera);
+        return ModelSnapshot.RenderSmooth(_device, _drawer, only ?? _visible ?? _model, camera, width, height, new Vector4(0f, 0f, 0f, 1f), _scene, _post, supersample, true, null, true);
+    }
+
+    /// <summary>The same picture drawn into an RGBA8 texture of exactly this size, with nothing read back.</summary>
+    /// <remarks>GL errors are asked for once, at the end; setting OWL_GL_CHECKS=1 asks after every operation, to find the one that failed.</remarks>
+    public void RenderInto(Camera camera, int width, int height, int supersample, uint texture)
+    {
+        PlaceKeyLights(camera);
+        bool checking = _device.CheckEachOperation;
+        _device.CheckEachOperation = Environment.GetEnvironmentVariable("OWL_GL_CHECKS") == "1";
+        try
+        {
+            ModelSnapshot.RenderSmoothInto(_device, _drawer, _visible ?? _model, camera, texture, width, height, new Vector4(0f, 0f, 0f, 1f), _scene, _post, supersample, true, null, true);
+            _device.CheckNow("ModelScene.RenderInto", _model.Name);
+        }
+        finally
+        {
+            _device.CheckEachOperation = checking;
+        }
+    }
+
+    private void PlaceKeyLights(Camera camera)
     {
         Vector3 forward = Vector3.Normalize(camera.Target - camera.Eye), right = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitY)), up = Vector3.Cross(right, forward);
         Vector3 white = Vector3.One * _keyPower;
@@ -201,7 +227,6 @@ sealed class Scene : IDisposable
         _drawer.SetClusterLights([
             new ClusterLight(camera.Target - forward * d * 0.8f - right * d * 0.4f + up * d * 0.4f, white, 20f),
             new ClusterLight(camera.Target - forward * d * 0.8f + right * d * 0.5f - up * d * 0.1f, white * 0.3f, 20f)]);
-        return ModelSnapshot.RenderSmooth(_device, _drawer, only ?? _visible ?? _model, camera, width, height, new Vector4(0f, 0f, 0f, 1f), _scene, _post, supersample, true, null, true);
     }
 
     public void Dispose()

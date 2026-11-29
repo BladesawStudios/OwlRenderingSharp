@@ -65,7 +65,15 @@ public sealed class GpuDevice(GL gl)
 
     public void Apply(DrawState state) => _applier.Apply(state);
 
+    /// <summary>Whether <see cref="Check"/> asks the driver for errors. Each question can stall a driver that works on threads of its own, so a host drawing continuously turns it off and calls <see cref="CheckNow"/> once a picture.</summary>
+    public bool CheckEachOperation { get; set; } = true;
+
     public void Check(string? pass = null, string? resource = null)
+    {
+        if (CheckEachOperation) CheckNow(pass, resource);
+    }
+
+    public void CheckNow(string? pass = null, string? resource = null)
     {
         List<GLEnum> errors = [];
         for (int i = 0; i < MaxDrain; i++)

@@ -142,7 +142,7 @@ public sealed class GpuProgram : IDisposable
             if (written == 0 || gl.GetError() != GLEnum.NoError) return;
             BitConverter.TryWriteBytes(data.AsSpan(0, 4), (uint)format);
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-            string temporary = file + "." + Environment.ProcessId + ".tmp";
+            string temporary = $"{file}.{Environment.ProcessId}.{Environment.CurrentManagedThreadId}.tmp";
             File.WriteAllBytes(temporary, data.AsSpan(0, (int)written + 4).ToArray());
             File.Move(temporary, file, true);
         }

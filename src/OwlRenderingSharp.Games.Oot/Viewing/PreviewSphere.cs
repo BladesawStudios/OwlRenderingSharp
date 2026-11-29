@@ -1,7 +1,7 @@
 using System.Numerics;
 using OwlRenderingSharp.Content.Geometry;
 
-namespace OwlRenderingSharp.Server;
+namespace OwlRenderingSharp.Games.Oot.Viewing;
 
 /// <summary>A sphere in the vertex layout of a real shape, so a material's own shader program draws it.</summary>
 /// <remarks>
