@@ -20,6 +20,7 @@ public sealed class ModelScene : IDisposable
     private readonly ModelResources _model;
     private readonly OotBlockProfile _profile;
     private readonly ModelDrawer _drawer;
+    private readonly ScenePose _posing;
     private SkyProbe _probe;
     private readonly GpuDevice _device;
     private SnapshotScene _scene;
@@ -38,6 +39,7 @@ public sealed class ModelScene : IDisposable
         OotEnvironment environment = _environment;
         _profile = new OotBlockProfile(new OotBlockLayouts(), environment);
         _drawer = new ModelDrawer(_services, _profile);
+        _posing = new ScenePose(_model, _services, _profile, MaterialName);
 
         (Vector3 skyForProbe, _) = OotLights.ProbeSky(environment, 0f, 0.7f);
         (_, Vector3 groundForProbe) = OotLights.SkyColors(environment);
@@ -127,13 +129,16 @@ public sealed class ModelScene : IDisposable
 
     private readonly Dictionary<int, (ModelResources Part, Camera Camera)?> _spheres = [];
     private readonly List<GpuGeometry> _sphereGeometry = [];
-    private ModelResources? _visible;
 
     /// <summary>Draws only the named shapes (all when <paramref name="shapes"/> is null) and leaves out those of the hidden materials.</summary>
-    public void Hide(IReadOnlySet<string> hiddenMaterials, IReadOnlySet<string>? shapes) =>
-        _visible = hiddenMaterials.Count == 0 && (shapes is null || _model.Shapes.All(s => shapes.Contains(s.Name)))
-            ? null
-            : new ModelResources(_model.Name, _model.Skeleton, [.. _model.Shapes.Where(s => (shapes is null || shapes.Contains(s.Name)) && !hiddenMaterials.Contains(MaterialName(s.MaterialIndex)))], _model.Materials);
+    public void Hide(IReadOnlySet<string> hiddenMaterials, IReadOnlySet<string>? shapes) => _posing.Hide(hiddenMaterials, shapes);
+
+    /// <summary>Draws in this pose from now on, or as the model was prepared for null.</summary>
+    public void Pose(ModelPose? pose)
+    {
+        // The pose may have put back material bytes that the wetness had written over.
+        if (_posing.Take(pose) && _wetness != 0f) WetnessControl.Apply(_model, _wetness);
+    }
 
     // The prepared model names its materials "<model>/<material>"; the document knows them by the part after the slash.
     private string MaterialName(int index)
@@ -198,7 +203,7 @@ public sealed class ModelScene : IDisposable
     public byte[] Render(Camera camera, int width, int height, int supersample, ModelResources? only = null)
     {
         PlaceKeyLights(camera);
-        return ModelSnapshot.RenderSmooth(_device, _drawer, only ?? _visible ?? _model, camera, width, height, new Vector4(0f, 0f, 0f, 1f), _scene, _post, supersample, true, null, true);
+        return ModelSnapshot.RenderSmooth(_device, _drawer, only ?? _posing.Visible ?? _model, camera, width, height, new Vector4(0f, 0f, 0f, 1f), _scene, _post, supersample, true, null, true);
     }
 
     /// <summary>The same picture drawn into an RGBA8 texture of exactly this size, with nothing read back.</summary>
@@ -210,7 +215,7 @@ public sealed class ModelScene : IDisposable
         _device.CheckEachOperation = Environment.GetEnvironmentVariable("OWL_GL_CHECKS") == "1";
         try
         {
-            ModelSnapshot.RenderSmoothInto(_device, _drawer, _visible ?? _model, camera, texture, width, height, new Vector4(0f, 0f, 0f, 1f), _scene, _post, supersample, true, null, true);
+            ModelSnapshot.RenderSmoothInto(_device, _drawer, _posing.Visible ?? _model, camera, texture, width, height, new Vector4(0f, 0f, 0f, 1f), _scene, _post, supersample, true, null, true);
             _device.CheckNow("ModelScene.RenderInto", _model.Name);
         }
         finally
