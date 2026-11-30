@@ -30,6 +30,11 @@ public sealed class MaterialResources(string name, MaterialRecord record, Progra
 
     public AlphaTest AlphaTest { get; } = MaterialDrawStates.AlphaTest(record);
 
+    // The textures put on samplers in place of the material's own, by the samplers' shader names, or null.
+    public IReadOnlyDictionary<string, uint>? Swapped { get; set; }
+
+    public uint TextureOf(TextureUnit unit) => unit.TakesSwap && Swapped is not null && Swapped.TryGetValue(unit.ShaderName, out uint swapped) ? swapped : unit.Texture;
+
     public MaterialPass? Pass(RenderPass pass, int skinCount)
     {
         if (!_passes.TryGetValue((pass, skinCount), out MaterialPass? found)) _passes[(pass, skinCount)] = found = builder.CreatePass(Name, Record, pass, skinCount);

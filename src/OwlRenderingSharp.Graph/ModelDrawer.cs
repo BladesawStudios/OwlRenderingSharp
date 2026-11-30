@@ -104,7 +104,7 @@ public sealed class ModelDrawer : IDisposable
         _services.Device.Apply(PassState(material.State, pass));
         foreach (TextureUnit unit in chosen.Units)
         {
-            FrameTexture bound = frame.Textures is not null && frame.Textures.TryGetValue(unit.ShaderName, out FrameTexture replacement) ? replacement : new FrameTexture(unit.Texture, unit.Sampler);
+            FrameTexture bound = frame.Textures is not null && frame.Textures.TryGetValue(unit.ShaderName, out FrameTexture replacement) ? replacement : new FrameTexture(material.TextureOf(unit), unit.Sampler);
             _commands.BindTexture((uint)unit.Unit, bound.Texture, bound.Sampler);
         }
 

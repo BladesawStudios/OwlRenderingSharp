@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\OwlRenderingSharp.Gpu\OwlRenderingSharp.Gpu.csproj" />
+    <ProjectReference Include="$(OwlLibRoot)\BfShaderSharp\src\BfShaderSharp.Materials\BfShaderSharp.Materials.csproj" />
   </ItemGroup>
 
 </Project>
