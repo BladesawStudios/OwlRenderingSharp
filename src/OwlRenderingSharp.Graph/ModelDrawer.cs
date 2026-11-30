@@ -57,15 +57,22 @@ public sealed class ModelDrawer : IDisposable
 
     public void Draw(ModelResources model, FrameInfo frame, Matrix4x4 world) => Draw(model, frame, world, PassPlan.Forward);
 
-    public void Draw(ModelResources model, FrameInfo frame, Matrix4x4 world, PassPlan plan)
+    public void Draw(ModelResources model, FrameInfo frame, Matrix4x4 world, PassPlan plan) =>
+        DrawShapes(model, frame, world, plan.Passes, pass => Ordered(model, pass), PassState);
+
+    // Draws only the shapes that blend, with their colour pass programs and with the state given for each in place of its material's own.
+    public void DrawBlended(ModelResources model, FrameInfo frame, Matrix4x4 world, Func<DrawState, DrawState> state) =>
+        DrawShapes(model, frame, world, [RenderPass.Material], pass => Ordered(model, pass).Where(s => model.Materials[s.MaterialIndex].Blends), (own, _) => state(own));
+
+    private void DrawShapes(ModelResources model, FrameInfo frame, Matrix4x4 world, IReadOnlyList<RenderPass> passes, Func<RenderPass, IEnumerable<ShapeResources>> shapes, Func<DrawState, RenderPass, DrawState> state)
     {
         _support.Write<byte>(SupportBufferData.Create(frame.Width, frame.Height));
         _commands.BindUniform(BlockBindingPoints.SupportBuffer, _support);
         for (uint slot = 0; slot < StorageSlots; slot++) _commands.BindStorage(slot, StorageFor(slot));
         HashSet<string> frameBlocks = [];
-        foreach (RenderPass pass in plan.Passes)
-            foreach (ShapeResources shape in Ordered(model, pass))
-                DrawShape(model, shape, pass, frame, world, frameBlocks);
+        foreach (RenderPass pass in passes)
+            foreach (ShapeResources shape in shapes(pass))
+                DrawShape(model, shape, pass, frame, world, frameBlocks, state);
     }
 
     private GpuBuffer StorageFor(uint slot) => slot switch
@@ -93,7 +100,7 @@ public sealed class ModelDrawer : IDisposable
         .OrderBy(s => s.material.Blends).ThenBy(s => s.material.Priority).ThenBy(s => s.index)
         .Select(s => s.shape);
 
-    private void DrawShape(ModelResources model, ShapeResources shape, RenderPass pass, FrameInfo frame, Matrix4x4 world, HashSet<string> frameBlocks)
+    private void DrawShape(ModelResources model, ShapeResources shape, RenderPass pass, FrameInfo frame, Matrix4x4 world, HashSet<string> frameBlocks, Func<DrawState, RenderPass, DrawState> state)
     {
         MaterialResources material = model.Materials[shape.MaterialIndex];
         MaterialPass? chosen = material.Pass(pass, shape.Record.SkinCount);
@@ -101,7 +108,7 @@ public sealed class ModelDrawer : IDisposable
         ShapeInfo info = new(shape.Name, shape.Record, shape.BoneIndex, model.Skeleton, world);
         _support.Write<byte>(SupportBufferData.Create(frame.Width, frame.Height, material.AlphaTest));
         Prepare(model.Name, material, chosen.Program, info, frame, frameBlocks);
-        _services.Device.Apply(PassState(material.State, pass));
+        _services.Device.Apply(state(material.State, pass));
         foreach (TextureUnit unit in chosen.Units)
         {
             FrameTexture bound = frame.Textures is not null && frame.Textures.TryGetValue(unit.ShaderName, out FrameTexture replacement) ? replacement : new FrameTexture(material.TextureOf(unit), unit.Sampler);
