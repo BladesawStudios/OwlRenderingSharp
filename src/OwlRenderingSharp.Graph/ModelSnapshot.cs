@@ -36,7 +36,7 @@ public static class ModelSnapshot
     {
         device.Targets.NextPicture();
         using GpuTexture hdr = GpuTexture.Target(device, "snapshot hdr", GpuFormat.Rgba16F, width * supersample, height * supersample);
-        using GpuTexture? coverage = transparent ? GpuTexture.Target(device, "snapshot coverage", GpuFormat.Rgba8, hdr.Width, hdr.Height) : null;
+        using CoverageImages? coverage = transparent ? new CoverageImages(device, hdr.Width, hdr.Height) : null;
         DrawInto(device, drawer, model, camera, hdr, background, scene, chain, coverage);
         using GpuTexture resolved = GpuTexture.Target(device, "snapshot resolved", GpuFormat.Rgba8, width, height);
         using GpuFramebuffer resolvedTarget = new(device, "snapshot resolved", [resolved]);
@@ -81,7 +81,7 @@ public static class ModelSnapshot
         return TopRowFirst(read(color), width, height);
     }
 
-    private static void DrawInto(GpuDevice device, ModelDrawer drawer, ModelResources model, Camera camera, GpuTexture color, Vector4 background, SnapshotScene? scene, GamePostChain? chain = null, GpuTexture? coverage = null)
+    private static void DrawInto(GpuDevice device, ModelDrawer drawer, ModelResources model, Camera camera, GpuTexture color, Vector4 background, SnapshotScene? scene, GamePostChain? chain = null, CoverageImages? coverage = null)
     {
         scene ??= new SnapshotScene();
         int width = color.Width, height = color.Height;
@@ -91,12 +91,6 @@ public static class ModelSnapshot
         RenderViewDepth(device, drawer, model, camera, color, viewDepth, world, commands);
         using ViewDepthBuffers views = new(device, width, height);
         views.Resolve(viewDepth, camera);
-        if (coverage is not null)
-        {
-            using GpuFramebuffer maskTarget = new(device, "snapshot coverage", [coverage]);
-            using CoverageAlphaPass mask = new(device);
-            mask.Mask(viewDepth, maskTarget);
-        }
         Dictionary<string, FrameTexture> textures = new(scene.Textures ?? new Dictionary<string, FrameTexture>());
         foreach ((string name, FrameTexture texture) in views.Textures) textures[name] = texture;
         // The game's screen-space occlusion goes in the red channel of the shadow prepass, where its shading programs read it.
@@ -114,10 +108,22 @@ public static class ModelSnapshot
         commands.Clear(background.X, background.Y, background.Z, background.W);
         drawer.Draw(model, scene.Frame(camera, width, height), world);
         device.Check("ModelSnapshot.Render", model.Name);
+        if (coverage is not null) Cover(device, drawer, model, scene.Frame(camera, width, height), world, viewDepth, coverage, commands);
         if (!effects) return;
         using GpuTexture? skinDepth = skin is null ? null : GpuTexture.Target(device, "snapshot skin depth", GpuFormat.Depth32F, width, height);
         if (skin is not null) RenderViewDepth(device, drawer, skin, camera, color, skinDepth!, world, commands);
         new ScreenEffects(device).Run(lit!, viewDepth, skinDepth, camera, scene, chain is not null, color);
+    }
+
+    // One where the view has depth, and over that what the shapes that blend add.
+    private static void Cover(GpuDevice device, ModelDrawer drawer, ModelResources model, FrameInfo frame, Matrix4x4 world, GpuTexture viewDepth, CoverageImages coverage, GpuCommands commands)
+    {
+        using GpuFramebuffer target = new(device, "snapshot coverage", [coverage.Mask], coverage.Surfaces);
+        commands.Target(target, coverage.Mask.Width, coverage.Mask.Height);
+        commands.Clear(0f, 0f, 0f, 0f);
+        using (CoverageAlphaPass mask = new(device)) mask.Mask(viewDepth, target);
+        drawer.DrawBlended(model, frame, world, CoverageAlphaPass.SurfaceState);
+        device.Check("ModelSnapshot.Cover", model.Name);
     }
 
     // The shapes whose material names mark them as skin, as a model of their own; null when there are none.
