@@ -73,6 +73,19 @@ public class OotBlockProfileTests
     }
 
     [Fact]
+    public void APosedSmoothMatrixIsItsInverseBindThenItsBonesPosedMatrix()
+    {
+        ShapeInfo shape = Shape(Matrix4x4.Identity);
+        shape.Skeleton.InverseMatrices[0].AsSpan().Clear();
+        (shape.Skeleton.InverseMatrices[0][0], shape.Skeleton.InverseMatrices[0][5], shape.Skeleton.InverseMatrices[0][10], shape.Skeleton.InverseMatrices[0][7]) = (1f, 1f, 1f, -2f);
+        _profile.Bones = [Matrix4x4.CreateTranslation(0f, 7f, 0f), Matrix4x4.CreateTranslation(0f, 3f, 0f)];
+        BlockWriter writer = new(_profile.Layout("gsys_skeleton", shape)!);
+        _profile.Fill("gsys_skeleton", writer, new FrameInfo(new Camera(), 64, 64), shape);
+        Assert.Equal(5f, BitConverter.ToSingle(writer.Bytes, 4 * 7));
+        Assert.Equal(3f, BitConverter.ToSingle(writer.Bytes, 48 + 4 * 7));
+    }
+
+    [Fact]
     public void TheContextCarriesEachCascadeAsTheInverseViewThenTheShadowTextureMatrix()
     {
         Camera camera = new() { Eye = new Vector3(0, 0, 4), Target = Vector3.Zero };

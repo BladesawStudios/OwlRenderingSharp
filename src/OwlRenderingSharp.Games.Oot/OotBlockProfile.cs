@@ -5,11 +5,11 @@ using OwlRenderingSharp.Graph;
 
 namespace OwlRenderingSharp.Games.Oot;
 
-/// <summary>Fills the uniform blocks of the game's model shading: the camera in the context, the instance position in the shape block and the bind-pose skeleton palette.</summary>
+/// <summary>Fills the uniform blocks of the game's model shading: the camera in the context, the instance position in the shape block and the skeleton palette of the bind pose or of <see cref="Bones"/>.</summary>
 /// <remarks>
 /// The context, shape and skeleton blocks are laid out and filled; the material block comes from the pack; the environment block is frame-level and carries the lights of its
 /// <see cref="Environment"/>; the scene material block stays zero until its fields are worked out. The palette is indexed by the skeleton's matrix number. In the bind pose a smooth matrix is the identity (its world matrix times its inverse bind) and a rigid
-/// matrix, one past the smooth ones, is its bone's world matrix. The shape block carries only the translation of the world matrix.
+/// matrix, one past the smooth ones, is its bone's world matrix. In a pose a smooth matrix is its stored inverse bind followed by the posed world matrix. The shape block carries only the translation of the world matrix.
 /// </remarks>
 public sealed class OotBlockProfile(OotBlockLayouts layouts, OotEnvironment environment) : IBlockProfile
 {
@@ -27,6 +27,9 @@ public sealed class OotBlockProfile(OotBlockLayouts layouts, OotEnvironment envi
 
     // How wet the scene is, 0 to 1: the environment half of the wetness control (see WetnessControl for the material half).
     public float Wetness { get; set; }
+
+    // Every bone's world matrix in the skeleton's order, for shapes to stand by in place of the bind pose; null for the bind pose.
+    public Matrix4x4[]? Bones { get; set; }
 
     public BlockScope Scope(string block) => block switch
     {
@@ -73,9 +76,11 @@ public sealed class OotBlockProfile(OotBlockLayouts layouts, OotEnvironment envi
     // The entry of the light-probe table a shape reads: entry 0 is where the programs that walk the clustered lights read their header, so the probe sits at 1.
     public const int LightProbeEntry = 1;
 
-    private static void FillShape(BlockWriter writer, ShapeInfo shape)
+    private Matrix4x4[] Worlds(SkeletonRecord skeleton) => Bones is { } posed && posed.Length == skeleton.Bones.Count ? posed : BindPose.Worlds(skeleton);
+
+    private void FillShape(BlockWriter writer, ShapeInfo shape)
     {
-        Matrix4x4[] worlds = BindPose.Worlds(shape.Skeleton);
+        Matrix4x4[] worlds = Worlds(shape.Skeleton);
         writer.Set("Model", shape.BoneIndex >= 0 && shape.BoneIndex < worlds.Length ? worlds[shape.BoneIndex] : Matrix4x4.Identity);
         writer.Set("LightIndex", new Vector4(BitConverter.Int32BitsToSingle(LightProbeEntry), 0f, 0f, 0f));
         writer.Set("Position", new Vector4(shape.World.Translation, 1f));
@@ -85,18 +90,31 @@ public sealed class OotBlockProfile(OotBlockLayouts layouts, OotEnvironment envi
     // The shader indexes the palette by the skeleton's matrix number, not by the shape's own list of skin bones.
     private static int PaletteSize(ShapeInfo shape) => Math.Max(1, shape.Skeleton.MatrixToBone.Count);
 
-    private static void FillPalette(BlockWriter writer, ShapeInfo shape)
+    private void FillPalette(BlockWriter writer, ShapeInfo shape)
     {
         SkeletonRecord skeleton = shape.Skeleton;
-        Matrix4x4[] worlds = BindPose.Worlds(skeleton);
+        Matrix4x4[] worlds = Worlds(skeleton);
         if (skeleton.MatrixToBone.Count == 0) writer.Set(OotBlockLayouts.Bone(0), shape.BoneIndex >= 0 && shape.BoneIndex < worlds.Length ? worlds[shape.BoneIndex] : Matrix4x4.Identity);
         for (int i = 0; i < skeleton.MatrixToBone.Count; i++)
         {
             int bone = skeleton.MatrixToBone[i];
-            bool rigid = i >= skeleton.InverseMatrices.Count && bone >= 0 && bone < worlds.Length;
-            writer.Set(OotBlockLayouts.Bone(i), rigid ? worlds[bone] : Matrix4x4.Identity);
+            Matrix4x4 matrix = Matrix4x4.Identity;
+            if (bone >= 0 && bone < worlds.Length)
+            {
+                if (i >= skeleton.InverseMatrices.Count) matrix = worlds[bone];
+                else if (Bones is not null) matrix = RowVector(skeleton.InverseMatrices[i]) * worlds[bone];
+            }
+
+            writer.Set(OotBlockLayouts.Bone(i), matrix);
         }
     }
+
+    // A stored inverse bind matrix is 3x4, row by row, and applies to column vectors; this is the same transform for row vectors.
+    private static Matrix4x4 RowVector(float[] m) => new(
+        m[0], m[4], m[8], 0f,
+        m[1], m[5], m[9], 0f,
+        m[2], m[6], m[10], 0f,
+        m[3], m[7], m[11], 1f);
 
     // One cell holds every light; see ClusterLights for the buffers it indexes.
     private static void FillClusters(BlockWriter writer)
