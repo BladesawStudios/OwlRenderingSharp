@@ -5,11 +5,11 @@ using OwlRenderingSharp.Graph;
 
 namespace OwlRenderingSharp.Games.Oot;
 
-/// <summary>Fills the uniform blocks of the game's model shading: the camera in the context, the instance position in the shape block and the skeleton palette of the bind pose or of <see cref="Bones"/>.</summary>
+/// <summary>Fills the uniform blocks of the game's model shading: the camera in the context, the instance position and opacity in the shape block and the skeleton palette of the bind pose or of <see cref="Bones"/>.</summary>
 /// <remarks>
 /// The context, shape and skeleton blocks are laid out and filled; the material block comes from the pack; the environment block is frame-level and carries the lights of its
 /// <see cref="Environment"/>; the scene material block stays zero until its fields are worked out. The palette is indexed by the skeleton's matrix number. In the bind pose a smooth matrix is the identity (its world matrix times its inverse bind) and a rigid
-/// matrix, one past the smooth ones, is its bone's world matrix. In a pose a smooth matrix is its stored inverse bind followed by the posed world matrix. The shape block carries only the translation of the world matrix.
+/// matrix, one past the smooth ones, is its bone's world matrix. In a pose a smooth matrix is its stored inverse bind followed by the posed world matrix. The shape block carries only the translation of the world matrix, and every shape is fully opaque.
 /// </remarks>
 public sealed class OotBlockProfile(OotBlockLayouts layouts, OotEnvironment environment) : IBlockProfile
 {
@@ -84,6 +84,7 @@ public sealed class OotBlockProfile(OotBlockLayouts layouts, OotEnvironment envi
         writer.Set("Model", shape.BoneIndex >= 0 && shape.BoneIndex < worlds.Length ? worlds[shape.BoneIndex] : Matrix4x4.Identity);
         writer.Set("LightIndex", new Vector4(BitConverter.Int32BitsToSingle(LightProbeEntry), 0f, 0f, 0f));
         writer.Set("Position", new Vector4(shape.World.Translation, 1f));
+        writer.Set("Opacity", new Vector4(1f, 0f, 0f, 0f));
         writer.Set("HeightFadeBottom", Vector4.Zero).Set("HeightFadeTop", Vector4.One).Set("HeightFadeOffset", Vector4.Zero).Set("HeightFadeBase", Vector4.Zero);
     }
 

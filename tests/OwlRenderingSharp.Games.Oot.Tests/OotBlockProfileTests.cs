@@ -61,6 +61,15 @@ public class OotBlockProfileTests
     }
 
     [Fact]
+    public void TheShapeBlockDrawsTheShapeAtFullOpacity()
+    {
+        ShapeInfo shape = Shape(Matrix4x4.Identity);
+        BlockWriter writer = new(_profile.Layout("gsys_shape", shape)!);
+        _profile.Fill("gsys_shape", writer, new FrameInfo(new Camera(), 64, 64), shape);
+        Assert.Equal(1f, BitConverter.ToSingle(writer.Bytes, 6 * 16));
+    }
+
+    [Fact]
     public void ThePaletteHasOneEntryPerSkeletonMatrixAndRigidMatricesCarryTheirBone()
     {
         ShapeInfo shape = Shape(Matrix4x4.Identity);
