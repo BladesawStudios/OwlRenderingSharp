@@ -13,9 +13,15 @@ internal static class SyntheticImages
     public static GpuTexture Depth(GpuDevice device, float distance)
     {
         GpuTexture depth = new(device, "depth", GpuFormat.Depth32F, Size, Size);
-        float stored = distance >= Far ? 1f : (1f - Near / distance) / (1f - Near / Far);
-        depth.Upload<float>(Enumerable.Repeat(stored, Size * Size).ToArray());
+        Fill(depth, distance);
         return depth;
+    }
+
+    // Puts a surface at one distance over the whole of a depth image.
+    public static void Fill(GpuTexture depth, float distance)
+    {
+        float stored = distance >= Far ? 1f : (1f - Near / distance) / (1f - Near / Far);
+        depth.Upload<float>(Enumerable.Repeat(stored, depth.Width * depth.Height).ToArray());
     }
 
     public static GpuTexture Lit(GpuDevice device, bool dot)
