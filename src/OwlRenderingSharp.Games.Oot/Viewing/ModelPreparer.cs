@@ -30,15 +30,15 @@ public sealed class ModelPreparer(string executable) : IDisposable
         return _process;
     }
 
-    /// <summary>Prepares one model and returns its pack, shader archive and name. Cancelling ends the process, and the next preparation starts another.</summary>
-    public (string Pack, string Shaders, string Name) Prepare(string romfs, string cache, string modelFile, string romfsPaths, string editedFile, Action<string> stage, CancellationToken cancel = default)
+    /// <summary>Prepares one model and returns its pack, shader archive and name; the textures of the mod folder, when given, take the place of the game's. Cancelling ends the process, and the next preparation starts another.</summary>
+    public (string Pack, string Shaders, string Name) Prepare(string romfs, string cache, string modelFile, string romfsPaths, string editedFile, Action<string> stage, CancellationToken cancel = default, string mod = "")
     {
         cancel.ThrowIfCancellationRequested();
         Process process = Server();
         using CancellationTokenRegistration stop = cancel.Register(() => Kill(process));
         try
         {
-            process.StandardInput.Write(string.Join('\t', "prepare", romfs, cache, modelFile, editedFile, romfsPaths) + "\n");
+            process.StandardInput.Write(string.Join('\t', "prepare", romfs, cache, modelFile, editedFile, romfsPaths, mod) + "\n");
             process.StandardInput.Flush();
             (string, string, string)? result = null;
             while (true)

@@ -15,18 +15,19 @@ public sealed record PreparedModel(string Pack, string Shaders, string Name);
 /// <summary>Prepares one model of the game's romfs into a cache folder.</summary>
 /// <remarks>
 /// A model is prepared on its own: its materials pick their shader programs, and only those programs are decompiled into a prepared shader archive for it, which takes seconds where the whole
-/// game's archive takes minutes. Both files are named by the hash of the model file, so reopening an unchanged file reuses them. Archives prepared for the same set of programs are shared between
-/// models, and the archive read last stays in memory while the process lives.
+/// game's archive takes minutes. Both files are named by the hash of the model file and of its mod's texture files, so reopening an unchanged model reuses them. A mod's textures take the place of the
+/// game's of the same name. Archives prepared for the same set of programs are shared between models, and the archive read last stays in memory while the process lives.
 /// </remarks>
 public static class ModelPreparer
 {
-    public static PreparedModel Prepare(string romfs, string cache, string modelPath, IReadOnlyList<string> romfsPaths, byte[]? edited, IProgress<string>? stage)
+    public static PreparedModel Prepare(string romfs, string cache, string modelPath, IReadOnlyList<string> romfsPaths, byte[]? edited, IProgress<string>? stage, string? mod = null)
     {
         stage?.Report("Reading the model");
         // An edited model is prepared from its bytes as they are now (plain BFRES), not from the file on disk.
         byte[] bytes = edited ?? ReadModel(modelPath, romfsPaths);
         string name = RomfsFiles.StemOf(modelPath);
-        string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes))[..12];
+        byte[] textures = mod is null ? [] : System.Text.Encoding.UTF8.GetBytes(TexturesOf(mod));
+        string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData([.. bytes, .. textures]))[..12];
         string models = Path.Combine(cache, "models");
         Directory.CreateDirectory(models);
         string stem = Path.Combine(models, $"{name}-{hash}");
@@ -37,11 +38,18 @@ public static class ModelPreparer
         ProgramUse? use = null;
         AssetResult result;
         using (FileStream output = File.Create(pack + ".partial"))
-            result = ModelAssetPreparer.Prepare(new AssetOptions(romfs, [], Storage: TextureStorage.Linear), name, bytes, [], output, programs => use = programs);
+            result = ModelAssetPreparer.Prepare(new AssetOptions(romfs, [], Storage: TextureStorage.Linear, Layers: mod is null ? null : [mod]), name, bytes, [], output, programs => use = programs);
         if (result.Failures.Count > 0) throw new InvalidDataException($"{result.Failures[0].File}: {result.Failures[0].Reason}");
         PrepareShaders(romfs, cache, pack + ".partial", name, use ?? new ProgramUse(), shaders, stage);
         File.Move(pack + ".partial", pack, true);
         return new PreparedModel(pack, shaders, name);
+    }
+
+    // Size and time show a re-saved file.
+    private static string TexturesOf(string mod)
+    {
+        DirectoryInfo folder = new(Path.Combine(mod, "Tex"));
+        return folder.Exists ? string.Join('|', folder.EnumerateFiles().Select(f => $"{f.FullName}:{f.Length}:{f.LastWriteTimeUtc.Ticks}").Order(StringComparer.Ordinal)) : "";
     }
 
     /// <summary>A model file's bytes as plain BFRES: the mesh codec unpacked, Yaz0 and zstd undone. Zstd needs the dictionaries of a game's <c>Pack/ZsDic.pack.zs</c>: each source is tried, then the folders above the file.</summary>
